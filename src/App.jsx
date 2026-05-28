@@ -1,5 +1,10 @@
 import { useState, useEffect, useMemo } from "react";
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
+import { createClient } from "@supabase/supabase-js";
+
+const SUPABASE_URL = "https://jwefugphvkkrwybqkuct.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp3ZWZ1Z3Bodmtrcnd5YnFrdWN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk5NjU1NDksImV4cCI6MjA5NTU0MTU0OX0.cRvSMjv10fT7dZwk_iEv49HoQjXdpXY_5EP_K0RuV-0";
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
@@ -118,64 +123,55 @@ td.dc{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--txt3)}
 .sumitem{flex:1;padding:14px 20px;border-right:1px solid var(--bdr)}.sumitem:last-child{border-right:none}
 .sumlbl{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--txt4);margin-bottom:4px}
 .sumval{font-family:'IBM Plex Mono',monospace;font-size:18px;font-weight:500;color:var(--txt)}
+.loading{display:flex;align-items:center;justify-content:center;min-height:100vh;font-size:13px;color:var(--acc);font-family:'Outfit',sans-serif}
 `;
 
-const db = {
-  async get(k) {
-    try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; }
-  },
-  async set(k, v) {
-    try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) { console.warn(e); }
-  }
-};
-const ek=(email,t)=>`fin_${t}_${email.replace(/[^a-z0-9]/gi,'_')}`;
-const td=()=>new Date().toISOString().split('T')[0];
-const fmt=n=>{const s=n<0?'-':'',a=Math.abs(n);return s+'₹'+(a>=1e7?(a/1e7).toFixed(2)+'Cr':a>=1e5?(a/1e5).toFixed(2)+'L':a>=1e3?(a/1e3).toFixed(1)+'K':a.toFixed(0))};
-const fmtFull=n=>{const s=n<0?'-':'',a=Math.abs(n);return s+'₹'+a.toLocaleString('en-IN')};
-const MOS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const td = () => new Date().toISOString().split('T')[0];
+const fmt = n => { const s = n < 0 ? '-' : '', a = Math.abs(n); return s + '₹' + (a >= 1e7 ? (a / 1e7).toFixed(2) + 'Cr' : a >= 1e5 ? (a / 1e5).toFixed(2) + 'L' : a >= 1e3 ? (a / 1e3).toFixed(1) + 'K' : a.toFixed(0)); };
+const fmtFull = n => { const s = n < 0 ? '-' : '', a = Math.abs(n); return s + '₹' + a.toLocaleString('en-IN'); };
+const MOS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-function calcXIRR(flows){
-  if(!flows||flows.length<2)return null;
-  const s=[...flows].sort((a,b)=>new Date(a.date)-new Date(b.date));
-  if(!s.some(c=>c.amount>0)||!s.some(c=>c.amount<0))return null;
-  const t0=new Date(s[0].date).getTime();
-  const days=s.map(c=>(new Date(c.date).getTime()-t0)/86400000);
-  const f=r=>s.reduce((acc,c,i)=>acc+c.amount/Math.pow(1+r,days[i]/365),0);
-  const df=r=>s.reduce((acc,c,i)=>acc-(days[i]/365)*c.amount/Math.pow(1+r,days[i]/365+1),0);
-  let r=0.1;
-  for(let i=0;i<300;i++){
-    const fr=f(r),dfr=df(r);
-    if(Math.abs(dfr)<1e-12)break;
-    const nr=r-fr/dfr;
-    if(Math.abs(nr-r)<1e-9)return nr;
-    r=Math.max(Math.min(nr,10),-0.999);
+function calcXIRR(flows) {
+  if (!flows || flows.length < 2) return null;
+  const s = [...flows].sort((a, b) => new Date(a.date) - new Date(b.date));
+  if (!s.some(c => c.amount > 0) || !s.some(c => c.amount < 0)) return null;
+  const t0 = new Date(s[0].date).getTime();
+  const days = s.map(c => (new Date(c.date).getTime() - t0) / 86400000);
+  const f = r => s.reduce((acc, c, i) => acc + c.amount / Math.pow(1 + r, days[i] / 365), 0);
+  const df = r => s.reduce((acc, c, i) => acc - (days[i] / 365) * c.amount / Math.pow(1 + r, days[i] / 365 + 1), 0);
+  let r = 0.1;
+  for (let i = 0; i < 300; i++) {
+    const fr = f(r), dfr = df(r);
+    if (Math.abs(dfr) < 1e-12) break;
+    const nr = r - fr / dfr;
+    if (Math.abs(nr - r) < 1e-9) return nr;
+    r = Math.max(Math.min(nr, 10), -0.999);
   }
   return null;
 }
 
-function PlatSelect({allPlatforms,customPlatforms,value,onChange,onAdd,onDelete}){
-  const[show,setShow]=useState(false);
-  const[newV,setNewV]=useState('');
-  const doAdd=()=>{const v=newV.trim().slice(0,18);if(v){onAdd(v);setNewV('');setShow(false);}};
-  return(
+function PlatSelect({ allPlatforms, customPlatforms, value, onChange, onAdd, onDelete }) {
+  const [show, setShow] = useState(false);
+  const [newV, setNewV] = useState('');
+  const doAdd = () => { const v = newV.trim().slice(0, 18); if (v) { onAdd(v); setNewV(''); setShow(false); } };
+  return (
     <div>
-      <select className="fsel" value={show?'__add__':value} onChange={e=>{if(e.target.value==='__add__')setShow(true);else{setShow(false);onChange(e.target.value);}}}>
-        {allPlatforms.map(p=><option key={p} value={p}>{p}</option>)}
+      <select className="fsel" value={show ? '__add__' : value} onChange={e => { if (e.target.value === '__add__') setShow(true); else { setShow(false); onChange(e.target.value); } }}>
+        {allPlatforms.map(p => <option key={p} value={p}>{p}</option>)}
         <option value="__add__">+ Add Platform</option>
       </select>
-      {show&&(<>
+      {show && (<>
         <div className="addrow">
-          <input className="addinp" maxLength={18} placeholder="Platform name (max 18)" value={newV}
-            onChange={e=>setNewV(e.target.value)} onKeyDown={e=>e.key==='Enter'&&doAdd()} autoFocus/>
+          <input className="addinp" maxLength={18} placeholder="Platform name (max 18)" value={newV} onChange={e => setNewV(e.target.value)} onKeyDown={e => e.key === 'Enter' && doAdd()} autoFocus />
           <button className="addbtn" onClick={doAdd}>Add</button>
         </div>
         <div className="cc">{newV.length}/18</div>
       </>)}
-      {customPlatforms.length>0&&(
+      {customPlatforms.length > 0 && (
         <div className="tags">
-          {customPlatforms.map(p=>(
+          {customPlatforms.map(p => (
             <span key={p} className="tag">{p}
-              <button className="tagdel" onClick={()=>onDelete(p)}>✕</button>
+              <button className="tagdel" onClick={() => onDelete(p)}>✕</button>
             </span>
           ))}
         </div>
@@ -184,28 +180,27 @@ function PlatSelect({allPlatforms,customPlatforms,value,onChange,onAdd,onDelete}
   );
 }
 
-function InvSelect({allInvestors,customInvestors,value,onChange,onAdd,onDelete}){
-  const[show,setShow]=useState(false);
-  const[newV,setNewV]=useState('');
-  const doAdd=()=>{const v=newV.trim();if(v){onAdd(v);setNewV('');setShow(false);}};
-  return(
+function InvSelect({ allInvestors, customInvestors, value, onChange, onAdd, onDelete }) {
+  const [show, setShow] = useState(false);
+  const [newV, setNewV] = useState('');
+  const doAdd = () => { const v = newV.trim(); if (v) { onAdd(v); setNewV(''); setShow(false); } };
+  return (
     <div>
-      <select className="fsel" value={show?'__add__':value} onChange={e=>{if(e.target.value==='__add__')setShow(true);else{setShow(false);onChange(e.target.value);}}}>
-        {allInvestors.map(i=><option key={i} value={i}>{i}</option>)}
+      <select className="fsel" value={show ? '__add__' : value} onChange={e => { if (e.target.value === '__add__') setShow(true); else { setShow(false); onChange(e.target.value); } }}>
+        {allInvestors.map(i => <option key={i} value={i}>{i}</option>)}
         <option value="__add__">+ Add Investor</option>
       </select>
-      {show&&(
+      {show && (
         <div className="addrow">
-          <input className="addinp" placeholder="Investor name" value={newV}
-            onChange={e=>setNewV(e.target.value)} onKeyDown={e=>e.key==='Enter'&&doAdd()} autoFocus/>
+          <input className="addinp" placeholder="Investor name" value={newV} onChange={e => setNewV(e.target.value)} onKeyDown={e => e.key === 'Enter' && doAdd()} autoFocus />
           <button className="addbtn" onClick={doAdd}>Add</button>
         </div>
       )}
-      {customInvestors.length>0&&(
+      {customInvestors.length > 0 && (
         <div className="tags">
-          {customInvestors.map(i=>(
+          {customInvestors.map(i => (
             <span key={i} className="tag">{i}
-              <button className="tagdel" onClick={()=>onDelete(i)}>✕</button>
+              <button className="tagdel" onClick={() => onDelete(i)}>✕</button>
             </span>
           ))}
         </div>
@@ -214,13 +209,13 @@ function InvSelect({allInvestors,customInvestors,value,onChange,onAdd,onDelete})
   );
 }
 
-function CTip({active,payload,label,dark}){
-  if(!active||!payload?.length)return null;
-  return(
-    <div style={{background:dark?'#0D1828':'#fff',border:`1px solid ${dark?'rgba(255,255,255,.1)':'rgba(0,0,0,.1)'}`,borderRadius:8,padding:'10px 13px',fontFamily:"'IBM Plex Mono',monospace",fontSize:12,color:dark?'#C8D8EE':'#1E2D42',boxShadow:'0 8px 24px rgba(0,0,0,.15)'}}>
-      <div style={{color:dark?'#2E3F5C':'#94A3BC',marginBottom:5,fontSize:11}}>{label}</div>
-      {payload.map((p,i)=>(
-        <div key={i} style={{color:p.color||(dark?'#00C49A':'#009A78'),marginTop:3}}>
+function CTip({ active, payload, label, dark }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div style={{ background: dark ? '#0D1828' : '#fff', border: `1px solid ${dark ? 'rgba(255,255,255,.1)' : 'rgba(0,0,0,.1)'}`, borderRadius: 8, padding: '10px 13px', fontFamily: "'IBM Plex Mono',monospace", fontSize: 12, color: dark ? '#C8D8EE' : '#1E2D42', boxShadow: '0 8px 24px rgba(0,0,0,.15)' }}>
+      <div style={{ color: dark ? '#2E3F5C' : '#94A3BC', marginBottom: 5, fontSize: 11 }}>{label}</div>
+      {payload.map((p, i) => (
+        <div key={i} style={{ color: p.color || (dark ? '#00C49A' : '#009A78'), marginTop: 3 }}>
           {p.name}: {fmtFull(Number(p.value))}
         </div>
       ))}
@@ -228,234 +223,274 @@ function CTip({active,payload,label,dark}){
   );
 }
 
-export default function App(){
-  const[dark,setDark]=useState(true);
-  const[view,setView]=useState('auth');
-  const[authMode,setAuthMode]=useState('login');
-  const[user,setUser]=useState(null);
-  const[authF,setAuthF]=useState({email:'',pass:'',name:''});
-  const[authErr,setAuthErr]=useState('');
-  const[ready,setReady]=useState(false);
-  const[otpStep,setOtpStep]=useState(0);
-  const[generatedOtp,setGeneratedOtp]=useState('');
-  const[enteredOtp,setEnteredOtp]=useState('');
-  const[txs,setTxs]=useState([]);
-  const[pnls,setPnls]=useState([]);
-  const[cPlats,setCPlats]=useState([]);
-  const[cInvs,setCInvs]=useState([]);
-  const[txF,setTxF]=useState({date:td(),plat:'Cash',amt:'',inv:'Self',cmt:''});
-  const[pnlF,setPnlF]=useState({date:td(),plat:'Cash',inst:'',profit:'',loss:'',cmt:''});
-  const now=new Date();
-  const[projMonth,setProjMonth]=useState(now.getMonth()+1);
-  const[projYear,setProjYear]=useState(now.getFullYear()+1);
+export default function App() {
+  const [dark, setDark] = useState(true);
+  const [view, setView] = useState('auth');
+  const [authMode, setAuthMode] = useState('login');
+  const [user, setUser] = useState(null);
+  const [authF, setAuthF] = useState({ email: '', pass: '', name: '' });
+  const [authErr, setAuthErr] = useState('');
+  const [ready, setReady] = useState(false);
+  const [otpStep, setOtpStep] = useState(0);
+  const [generatedOtp, setGeneratedOtp] = useState('');
+  const [enteredOtp, setEnteredOtp] = useState('');
+  const [txs, setTxs] = useState([]);
+  const [pnls, setPnls] = useState([]);
+  const [cPlats, setCPlats] = useState([]);
+  const [cInvs, setCInvs] = useState([]);
+  const [txF, setTxF] = useState({ date: td(), plat: 'Cash', amt: '', inv: 'Self', cmt: '' });
+  const [pnlF, setPnlF] = useState({ date: td(), plat: 'Cash', inst: '', profit: '', loss: '', cmt: '' });
+  const now = new Date();
+  const [projMonth, setProjMonth] = useState(now.getMonth() + 1);
+  const [projYear, setProjYear] = useState(now.getFullYear() + 1);
 
-  useEffect(()=>{document.documentElement.setAttribute('data-theme',dark?'dark':'light');},[dark]);
+  useEffect(() => { document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light'); }, [dark]);
 
-  useEffect(()=>{
-    (async()=>{
-      const[cu,st]=await Promise.all([db.get('fin_cu'),db.get('fin_theme')]);
-      if(st!==null)setDark(st==='dark');
-      if(cu){setUser(cu);await loadData(cu.email);setView('tx');}
+  useEffect(() => {
+    (async () => {
+      const saved = localStorage.getItem('fin_user');
+      const theme = localStorage.getItem('fin_theme');
+      if (theme) setDark(theme === 'dark');
+      if (saved) {
+        const u = JSON.parse(saved);
+        setUser(u);
+        await loadData(u.email);
+        setView('tx');
+      }
       setReady(true);
     })();
-  },[]);
+  }, []);
 
-  const loadData=async email=>{
-    const[t,p,pl,iv]=await Promise.all([db.get(ek(email,'tx')),db.get(ek(email,'pnl')),db.get(ek(email,'plats')),db.get(ek(email,'invs'))]);
-    setTxs(t||[]);setPnls(p||[]);setCPlats(pl||[]);setCInvs(iv||[]);
+  const loadData = async (email) => {
+    const [{ data: t }, { data: p }, { data: pl }, { data: iv }] = await Promise.all([
+      sb.from('transactions').select('*').eq('user_email', email).order('date'),
+      sb.from('pnl_entries').select('*').eq('user_email', email).order('date'),
+      sb.from('custom_platforms').select('*').eq('user_email', email),
+      sb.from('custom_investors').select('*').eq('user_email', email),
+    ]);
+    setTxs(t?.map(r => ({ id: r.id, date: r.date, plat: r.platform, amt: Number(r.amount), inv: r.investor, cmt: r.comment || '' })) || []);
+    setPnls(p?.map(r => ({ id: r.id, date: r.date, plat: r.platform, inst: r.instrument, profit: Number(r.profit), loss: Number(r.loss), cmt: r.comment || '' })) || []);
+    setCPlats(pl?.map(r => r.name) || []);
+    setCInvs(iv?.map(r => r.name) || []);
   };
-  const saveTxs=async d=>{setTxs(d);if(user)await db.set(ek(user.email,'tx'),d);};
-  const savePnls=async d=>{setPnls(d);if(user)await db.set(ek(user.email,'pnl'),d);};
-  const savePlats=async d=>{setCPlats(d);if(user)await db.set(ek(user.email,'plats'),d);};
-  const saveInvs=async d=>{setCInvs(d);if(user)await db.set(ek(user.email,'invs'),d);};
 
-  const sendOtp=async()=>{
+  const sendOtp = async () => {
     setAuthErr('');
-    if(!authF.name||!authF.email||!authF.pass){setAuthErr('All fields are required');return;}
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authF.email)){setAuthErr('Enter a valid email');return;}
-    const users=await db.get('fin_users')||[];
-    if(users.find(u=>u.email===authF.email)){setAuthErr('Email already registered');return;}
-    setGeneratedOtp(String(Math.floor(100000+Math.random()*900000)));
+    if (!authF.name || !authF.email || !authF.pass) { setAuthErr('All fields are required'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authF.email)) { setAuthErr('Enter a valid email'); return; }
+    const { data } = await sb.from('users').select('email').eq('email', authF.email);
+    if (data?.length) { setAuthErr('Email already registered'); return; }
+    setGeneratedOtp(String(Math.floor(100000 + Math.random() * 900000)));
     setOtpStep(1);
   };
 
-  const verifyOtp=async()=>{
-    if(enteredOtp.trim()!==generatedOtp){setAuthErr('Incorrect OTP');return;}
-    const users=await db.get('fin_users')||[];
-    const nu={email:authF.email,pass:authF.pass,name:authF.name};
-    await db.set('fin_users',[...users,nu]);
-    await db.set('fin_cu',nu);
-    setUser(nu);setView('tx');setAuthErr('');setOtpStep(0);
+  const verifyOtp = async () => {
+    if (enteredOtp.trim() !== generatedOtp) { setAuthErr('Incorrect OTP'); return; }
+    const { error } = await sb.from('users').insert({ email: authF.email, password: authF.pass, name: authF.name });
+    if (error) { setAuthErr('Signup failed: ' + error.message); return; }
+    const u = { email: authF.email, name: authF.name };
+    localStorage.setItem('fin_user', JSON.stringify(u));
+    setUser(u); setView('tx'); setAuthErr(''); setOtpStep(0);
   };
 
-  const handleLogin=async()=>{
+  const handleLogin = async () => {
     setAuthErr('');
-    const users=await db.get('fin_users')||[];
-    const u=users.find(u=>u.email===authF.email&&u.pass===authF.pass);
-    if(!u){setAuthErr('Invalid email or password');return;}
-    await db.set('fin_cu',u);setUser(u);await loadData(u.email);setView('tx');
+    const { data } = await sb.from('users').select('*').eq('email', authF.email).eq('password', authF.pass);
+    if (!data?.length) { setAuthErr('Invalid email or password'); return; }
+    const u = { email: data[0].email, name: data[0].name };
+    localStorage.setItem('fin_user', JSON.stringify(u));
+    setUser(u); await loadData(u.email); setView('tx');
   };
 
-  const logout=async()=>{
-    await db.set('fin_cu',null);setUser(null);setView('auth');
-    setTxs([]);setPnls([]);setCPlats([]);setCInvs([]);
-    setAuthF({email:'',pass:'',name:''});setOtpStep(0);setEnteredOtp('');
+  const logout = () => {
+    localStorage.removeItem('fin_user');
+    setUser(null); setView('auth');
+    setTxs([]); setPnls([]); setCPlats([]); setCInvs([]);
+    setAuthF({ email: '', pass: '', name: '' }); setOtpStep(0); setEnteredOtp('');
   };
 
-  const toggleTheme=async()=>{const n=!dark;setDark(n);await db.set('fin_theme',n?'dark':'light');};
+  const toggleTheme = () => { const n = !dark; setDark(n); localStorage.setItem('fin_theme', n ? 'dark' : 'light'); };
 
-  const addPlatform=async v=>{if(!v||cPlats.includes(v))return;await savePlats([...cPlats,v]);};
-  const deletePlatform=async v=>{
-    await savePlats(cPlats.filter(p=>p!==v));
-    if(txF.plat===v)setTxF(f=>({...f,plat:'Cash'}));
-    if(pnlF.plat===v)setPnlF(f=>({...f,plat:'Cash'}));
+  const addPlatform = async v => {
+    if (!v || cPlats.includes(v)) return;
+    await sb.from('custom_platforms').insert({ user_email: user.email, name: v });
+    setCPlats(p => [...p, v]);
   };
-  const addInvestor=async v=>{if(!v||cInvs.includes(v))return;await saveInvs([...cInvs,v]);};
-  const deleteInvestor=async v=>{
-    await saveInvs(cInvs.filter(i=>i!==v));
-    if(txF.inv===v)setTxF(f=>({...f,inv:'Self'}));
+  const deletePlatform = async v => {
+    await sb.from('custom_platforms').delete().eq('user_email', user.email).eq('name', v);
+    setCPlats(p => p.filter(x => x !== v));
+    if (txF.plat === v) setTxF(f => ({ ...f, plat: 'Cash' }));
+    if (pnlF.plat === v) setPnlF(f => ({ ...f, plat: 'Cash' }));
   };
-
-  const submitTx=async()=>{
-    if(!txF.date||!txF.amt||isNaN(parseFloat(txF.amt)))return;
-    const raw=parseFloat(txF.amt);
-    const amt=txF.plat!=='Cash'?-Math.abs(raw):raw;
-    await saveTxs([...txs,{id:Date.now(),date:txF.date,plat:txF.plat,amt,inv:txF.inv,cmt:txF.cmt}]);
-    setTxF(f=>({...f,amt:'',cmt:'',date:td()}));
+  const addInvestor = async v => {
+    if (!v || cInvs.includes(v)) return;
+    await sb.from('custom_investors').insert({ user_email: user.email, name: v });
+    setCInvs(i => [...i, v]);
   };
-
-  const submitPnl=async()=>{
-    if(!pnlF.date||!pnlF.inst)return;
-    await savePnls([...pnls,{id:Date.now(),date:pnlF.date,plat:pnlF.plat,inst:pnlF.inst,profit:parseFloat(pnlF.profit)||0,loss:parseFloat(pnlF.loss)||0,cmt:pnlF.cmt}]);
-    setPnlF(f=>({...f,inst:'',profit:'',loss:'',cmt:'',date:td()}));
+  const deleteInvestor = async v => {
+    await sb.from('custom_investors').delete().eq('user_email', user.email).eq('name', v);
+    setCInvs(i => i.filter(x => x !== v));
+    if (txF.inv === v) setTxF(f => ({ ...f, inv: 'Self' }));
   };
 
-  const allPlats=['Cash',...cPlats];
-  const allInvs=['Self',...cInvs];
+  const submitTx = async () => {
+    if (!txF.date || !txF.amt || isNaN(parseFloat(txF.amt))) return;
+    const raw = parseFloat(txF.amt);
+    const amt = txF.plat !== 'Cash' ? -Math.abs(raw) : raw;
+    const id = Date.now();
+    const { error } = await sb.from('transactions').insert({ id, user_email: user.email, date: txF.date, platform: txF.plat, amount: amt, investor: txF.inv, comment: txF.cmt });
+    if (!error) {
+      setTxs(t => [...t, { id, date: txF.date, plat: txF.plat, amt, inv: txF.inv, cmt: txF.cmt }]);
+      setTxF(f => ({ ...f, amt: '', cmt: '', date: td() }));
+    }
+  };
 
-  const txBal=useMemo(()=>{
-    let b=0;
-    return[...txs].sort((a,z)=>new Date(a.date)-new Date(z.date)).map(t=>{b+=t.amt;return{...t,rb:b};});
-  },[txs]);
+  const submitPnl = async () => {
+    if (!pnlF.date || !pnlF.inst) return;
+    const id = Date.now();
+    const profit = parseFloat(pnlF.profit) || 0;
+    const loss = parseFloat(pnlF.loss) || 0;
+    const { error } = await sb.from('pnl_entries').insert({ id, user_email: user.email, date: pnlF.date, platform: pnlF.plat, instrument: pnlF.inst, profit, loss, comment: pnlF.cmt });
+    if (!error) {
+      setPnls(p => [...p, { id, date: pnlF.date, plat: pnlF.plat, inst: pnlF.inst, profit, loss, cmt: pnlF.cmt }]);
+      setPnlF(f => ({ ...f, inst: '', profit: '', loss: '', cmt: '', date: td() }));
+    }
+  };
 
-  const dash=useMemo(()=>{
-    const cb=txBal.length?txBal[txBal.length-1].rb:0;
-    const ti=txs.filter(t=>t.plat!=='Cash').reduce((s,t)=>s+Math.abs(t.amt),0);
-    const tp=pnls.reduce((s,r)=>s+r.profit,0);
-    const tl=pnls.reduce((s,r)=>s+r.loss,0);
-    const net=tp-tl;
-    return{cb,ti,tp,tl,net,aum:cb+ti+net,pct:ti>0?(net/ti)*100:0};
-  },[txs,pnls,txBal]);
+  const deleteTx = async id => {
+    await sb.from('transactions').delete().eq('id', id);
+    setTxs(t => t.filter(x => x.id !== id));
+  };
+  const deletePnl = async id => {
+    await sb.from('pnl_entries').delete().eq('id', id);
+    setPnls(p => p.filter(x => x.id !== id));
+  };
 
-  const xirrVal=useMemo(()=>{
-    const flows=txs.filter(t=>t.plat==='Cash').map(t=>({amount:-t.amt,date:t.date}));
-    if(!flows.length||!dash.aum)return null;
-    return calcXIRR([...flows,{amount:dash.aum,date:td()}]);
-  },[txs,dash.aum]);
+  const allPlats = ['Cash', ...cPlats];
+  const allInvs = ['Self', ...cInvs];
 
-  const balData=useMemo(()=>txBal.map(t=>({d:t.date.slice(5),v:t.rb})),[txBal]);
-  const pnlData=useMemo(()=>{let c=0;return[...pnls].sort((a,z)=>new Date(a.date)-new Date(z.date)).map(r=>{c+=r.profit-r.loss;return{d:r.date.slice(5),v:c};});},[pnls]);
-  const platData=useMemo(()=>{const m={};pnls.forEach(r=>{if(!m[r.plat])m[r.plat]={n:r.plat,p:0,l:0};m[r.plat].p+=r.profit;m[r.plat].l+=r.loss;});return Object.values(m);},[pnls]);
+  const txBal = useMemo(() => {
+    let b = 0;
+    return [...txs].sort((a, z) => new Date(a.date) - new Date(z.date)).map(t => { b += t.amt; return { ...t, rb: b }; });
+  }, [txs]);
 
-  const compoundData=useMemo(()=>{
-    if(!xirrVal||!dash.aum||dash.aum<=0)return[];
-    const target=new Date(projYear,projMonth-1,1);
-    const ms=target.getTime()-now.getTime();
-    if(ms<=0)return[];
-    const totalM=Math.ceil(ms/(30.44*86400000));
-    if(totalM>600)return[];
-    const step=totalM<=24?1:totalM<=60?3:6;
-    const pts=[];
-    for(let m=0;m<=totalM;m+=step){
-      const d=new Date(now.getFullYear(),now.getMonth()+m,1);
-      pts.push({label:`${MOS[d.getMonth()]} '${String(d.getFullYear()).slice(2)}`,value:Math.round(dash.aum*Math.pow(1+xirrVal,m/12))});
+  const dash = useMemo(() => {
+    const cb = txBal.length ? txBal[txBal.length - 1].rb : 0;
+    const ti = txs.filter(t => t.plat !== 'Cash').reduce((s, t) => s + Math.abs(t.amt), 0);
+    const tp = pnls.reduce((s, r) => s + r.profit, 0);
+    const tl = pnls.reduce((s, r) => s + r.loss, 0);
+    const net = tp - tl;
+    return { cb, ti, tp, tl, net, aum: cb + ti + net, pct: ti > 0 ? (net / ti) * 100 : 0 };
+  }, [txs, pnls, txBal]);
+
+  const xirrVal = useMemo(() => {
+    const flows = txs.filter(t => t.plat === 'Cash').map(t => ({ amount: -t.amt, date: t.date }));
+    if (!flows.length || !dash.aum) return null;
+    return calcXIRR([...flows, { amount: dash.aum, date: td() }]);
+  }, [txs, dash.aum]);
+
+  const balData = useMemo(() => txBal.map(t => ({ d: t.date.slice(5), v: t.rb })), [txBal]);
+  const pnlData = useMemo(() => { let c = 0; return [...pnls].sort((a, z) => new Date(a.date) - new Date(z.date)).map(r => { c += r.profit - r.loss; return { d: r.date.slice(5), v: c }; }); }, [pnls]);
+  const platData = useMemo(() => { const m = {}; pnls.forEach(r => { if (!m[r.plat]) m[r.plat] = { n: r.plat, p: 0, l: 0 }; m[r.plat].p += r.profit; m[r.plat].l += r.loss; }); return Object.values(m); }, [pnls]);
+
+  const compoundData = useMemo(() => {
+    if (!xirrVal || !dash.aum || dash.aum <= 0) return [];
+    const target = new Date(projYear, projMonth - 1, 1);
+    const ms = target.getTime() - now.getTime();
+    if (ms <= 0) return [];
+    const totalM = Math.ceil(ms / (30.44 * 86400000));
+    if (totalM > 600) return [];
+    const step = totalM <= 24 ? 1 : totalM <= 60 ? 3 : 6;
+    const pts = [];
+    for (let m = 0; m <= totalM; m += step) {
+      const d = new Date(now.getFullYear(), now.getMonth() + m, 1);
+      pts.push({ label: `${MOS[d.getMonth()]} '${String(d.getFullYear()).slice(2)}`, value: Math.round(dash.aum * Math.pow(1 + xirrVal, m / 12)) });
     }
     return pts;
-  },[xirrVal,dash.aum,projMonth,projYear]);
+  }, [xirrVal, dash.aum, projMonth, projYear]);
 
-  const projFinal=compoundData.length?compoundData[compoundData.length-1].value:null;
+  const projFinal = compoundData.length ? compoundData[compoundData.length - 1].value : null;
 
-  const acc=dark?'#00C49A':'#009A78';
-  const b2=dark?'#5C87FF':'#3D6FE0';
-  const dng=dark?'#FF4070':'#D0305A';
-  const tickC=dark?'#1A2840':'#94A3BC';
-  const gridC=dark?'rgba(255,255,255,.04)':'rgba(0,0,0,.05)';
-  const TT=props=><CTip {...props} dark={dark}/>;
+  const acc = dark ? '#00C49A' : '#009A78';
+  const b2 = dark ? '#5C87FF' : '#3D6FE0';
+  const dng = dark ? '#FF4070' : '#D0305A';
+  const tickC = dark ? '#1A2840' : '#94A3BC';
+  const gridC = dark ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.05)';
+  const TT = props => <CTip {...props} dark={dark} />;
 
-  if(!ready)return(<div><style>{CSS}</style><div className="auth-wrap"><div className="auth-mesh"/><div style={{fontFamily:"'Outfit',sans-serif",fontSize:13,color:'#00C49A'}}>Loading…</div></div></div>);
+  if (!ready) return (<div><style>{CSS}</style><div className="loading">Loading…</div></div>);
 
-  if(view==='auth')return(
+  if (view === 'auth') return (
     <div><style>{CSS}</style>
       <div className="auth-wrap">
-        <div className="auth-mesh"/><div className="auth-grid"/>
+        <div className="auth-mesh" /><div className="auth-grid" />
         <div className="auth-card">
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:3}}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
             <div className="alogo">Fin<span>Track</span></div>
-            <button className="theme-toggle" onClick={toggleTheme}>{dark?'☀':'☾'}</button>
+            <button className="theme-toggle" onClick={toggleTheme}>{dark ? '☀' : '☾'}</button>
           </div>
           <div className="asub">Personal investment management</div>
-          <div className="atitle">{authMode==='login'?'Welcome back':'Create account'}</div>
+          <div className="atitle">{authMode === 'login' ? 'Welcome back' : 'Create account'}</div>
 
-          {authMode==='signup'&&otpStep===0&&(<>
-            <div className="afield"><label className="albl">Full Name</label><input className="ainp" placeholder="Your name" value={authF.name} onChange={e=>setAuthF(f=>({...f,name:e.target.value}))}/></div>
-            <div className="afield"><label className="albl">Email</label><input className="ainp" type="email" placeholder="you@example.com" value={authF.email} onChange={e=>setAuthF(f=>({...f,email:e.target.value}))}/></div>
-            <div className="afield"><label className="albl">Password</label><input className="ainp" type="password" placeholder="••••••••" value={authF.pass} onChange={e=>setAuthF(f=>({...f,pass:e.target.value}))} onKeyDown={e=>e.key==='Enter'&&sendOtp()}/></div>
-            {authErr&&<div className="aerr">{authErr}</div>}
+          {authMode === 'signup' && otpStep === 0 && (<>
+            <div className="afield"><label className="albl">Full Name</label><input className="ainp" placeholder="Your name" value={authF.name} onChange={e => setAuthF(f => ({ ...f, name: e.target.value }))} /></div>
+            <div className="afield"><label className="albl">Email</label><input className="ainp" type="email" placeholder="you@example.com" value={authF.email} onChange={e => setAuthF(f => ({ ...f, email: e.target.value }))} /></div>
+            <div className="afield"><label className="albl">Password</label><input className="ainp" type="password" placeholder="••••••••" value={authF.pass} onChange={e => setAuthF(f => ({ ...f, pass: e.target.value }))} onKeyDown={e => e.key === 'Enter' && sendOtp()} /></div>
+            {authErr && <div className="aerr">{authErr}</div>}
             <button className="abtn" onClick={sendOtp}>Send OTP →</button>
           </>)}
 
-          {authMode==='signup'&&otpStep===1&&(<>
+          {authMode === 'signup' && otpStep === 1 && (<>
             <div className="otp-box">
-              <div className="otp-title">OTP sent to {authF.email}</div>
-              <div className="otp-desc">Demo mode — no real email is sent. Your one-time code:</div>
+              <div className="otp-title">OTP for {authF.email}</div>
+              <div className="otp-desc">Demo mode — your one-time code:</div>
               <div className="otp-demo">{generatedOtp}</div>
               <div className="otp-note">Valid for this session only</div>
             </div>
             <div className="afield">
               <label className="albl">Enter OTP</label>
-              <input className="otp-inp" maxLength={6} placeholder="000000" value={enteredOtp}
-                onChange={e=>setEnteredOtp(e.target.value.replace(/\D/g,''))} onKeyDown={e=>e.key==='Enter'&&verifyOtp()} autoFocus/>
+              <input className="otp-inp" maxLength={6} placeholder="000000" value={enteredOtp} onChange={e => setEnteredOtp(e.target.value.replace(/\D/g, ''))} onKeyDown={e => e.key === 'Enter' && verifyOtp()} autoFocus />
             </div>
-            {authErr&&<div className="aerr">{authErr}</div>}
-            <button className="abtn" onClick={verifyOtp} disabled={enteredOtp.length<6}>Verify & Create Account</button>
-            <div className="back-link" onClick={()=>{setOtpStep(0);setAuthErr('');setEnteredOtp('');}}>← <span>Back</span> to form</div>
+            {authErr && <div className="aerr">{authErr}</div>}
+            <button className="abtn" onClick={verifyOtp} disabled={enteredOtp.length < 6}>Verify & Create Account</button>
+            <div className="back-link" onClick={() => { setOtpStep(0); setAuthErr(''); setEnteredOtp(''); }}>← <span>Back</span> to form</div>
           </>)}
 
-          {authMode==='login'&&(<>
-            <div className="afield"><label className="albl">Email</label><input className="ainp" type="email" placeholder="you@example.com" value={authF.email} onChange={e=>setAuthF(f=>({...f,email:e.target.value}))} onKeyDown={e=>e.key==='Enter'&&handleLogin()}/></div>
-            <div className="afield"><label className="albl">Password</label><input className="ainp" type="password" placeholder="••••••••" value={authF.pass} onChange={e=>setAuthF(f=>({...f,pass:e.target.value}))} onKeyDown={e=>e.key==='Enter'&&handleLogin()}/></div>
-            {authErr&&<div className="aerr">{authErr}</div>}
+          {authMode === 'login' && (<>
+            <div className="afield"><label className="albl">Email</label><input className="ainp" type="email" placeholder="you@example.com" value={authF.email} onChange={e => setAuthF(f => ({ ...f, email: e.target.value }))} onKeyDown={e => e.key === 'Enter' && handleLogin()} /></div>
+            <div className="afield"><label className="albl">Password</label><input className="ainp" type="password" placeholder="••••••••" value={authF.pass} onChange={e => setAuthF(f => ({ ...f, pass: e.target.value }))} onKeyDown={e => e.key === 'Enter' && handleLogin()} /></div>
+            {authErr && <div className="aerr">{authErr}</div>}
             <button className="abtn" onClick={handleLogin}>Sign In</button>
           </>)}
 
           <div className="aswitch">
-            {authMode==='login'?<>No account? <span onClick={()=>{setAuthMode('signup');setAuthErr('');setOtpStep(0);}}>Sign up</span></>:<>Have an account? <span onClick={()=>{setAuthMode('login');setAuthErr('');setOtpStep(0);}}>Sign in</span></>}
+            {authMode === 'login' ? <>No account? <span onClick={() => { setAuthMode('signup'); setAuthErr(''); setOtpStep(0); }}>Sign up</span></> : <>Have an account? <span onClick={() => { setAuthMode('login'); setAuthErr(''); setOtpStep(0); }}>Sign in</span></>}
           </div>
         </div>
       </div>
     </div>
   );
 
-  const PL={tx:'Transaction',pnl:'Platform P&L',xirr:'XIRR & Projection',dash:'Dashboard'};
-  const PS={tx:'Record and track cash & investment flows',pnl:'Instrument-level profit & loss per platform',xirr:'Annualised return rate & compounding forecast',dash:'Live portfolio overview — auto-synced'};
+  const PL = { tx: 'Transaction', pnl: 'Platform P&L', xirr: 'XIRR & Projection', dash: 'Dashboard' };
+  const PS = { tx: 'Record and track cash & investment flows', pnl: 'Instrument-level profit & loss per platform', xirr: 'Annualised return rate & compounding forecast', dash: 'Live portfolio overview — synced to cloud' };
 
-  return(
+  return (
     <div><style>{CSS}</style>
       <div className="app">
         <aside className="sb">
           <div className="sblogo">Fin<span>Track</span></div>
           <nav className="sbnav">
             <div className="navlbl">Pages</div>
-            {[{id:'tx',icon:'⊞',label:'Transaction'},{id:'pnl',icon:'◈',label:'Platform P&L'},{id:'xirr',icon:'◎',label:'XIRR'},{id:'dash',icon:'▣',label:'Dashboard'}].map(({id,icon,label})=>(
-              <div key={id} className={`ni${view===id?' act':''}`} onClick={()=>setView(id)}>
+            {[{ id: 'tx', icon: '⊞', label: 'Transaction' }, { id: 'pnl', icon: '◈', label: 'Platform P&L' }, { id: 'xirr', icon: '◎', label: 'XIRR' }, { id: 'dash', icon: '▣', label: 'Dashboard' }].map(({ id, icon, label }) => (
+              <div key={id} className={`ni${view === id ? ' act' : ''}`} onClick={() => setView(id)}>
                 <span className="nic">{icon}</span>{label}
               </div>
             ))}
           </nav>
-          {user&&(
+          {user && (
             <div className="sbuser">
-              <div className="av">{user.name?.[0]?.toUpperCase()||'U'}</div>
-              <div style={{minWidth:0}}><div className="un">{user.name}</div><div className="ue">{user.email}</div></div>
+              <div className="av">{user.name?.[0]?.toUpperCase() || 'U'}</div>
+              <div style={{ minWidth: 0 }}><div className="un">{user.name}</div><div className="ue">{user.email}</div></div>
               <button className="logbtn" onClick={logout} title="Logout">⏻</button>
             </div>
           )}
@@ -464,53 +499,53 @@ export default function App(){
         <main className="mn">
           <div className="topbar">
             <div><div className="tbt">{PL[view]}</div><div className="tbs">{PS[view]}</div></div>
-            <div style={{display:'flex',alignItems:'center',gap:9}}>
-              <div className="datelabel">{new Date().toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}</div>
-              <button className="theme-toggle" onClick={toggleTheme}>{dark?'☀':'☾'}</button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+              <div className="datelabel">{new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
+              <button className="theme-toggle" onClick={toggleTheme}>{dark ? '☀' : '☾'}</button>
             </div>
           </div>
 
           <div className="content">
 
-            {view==='tx'&&(
+            {view === 'tx' && (
               <div>
                 <div className="card">
                   <div className="ch"><span className="cht">Add Transaction</span><span className="bdg">{txs.length}</span></div>
                   <div className="cbody">
-                    <div className="fg" style={{gridTemplateColumns:'repeat(auto-fit,minmax(148px,1fr))'}}>
-                      <div className="ff"><label className="fl">Date</label><input type="date" className="fi" value={txF.date} onChange={e=>setTxF(f=>({...f,date:e.target.value}))}/></div>
+                    <div className="fg" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(148px,1fr))' }}>
+                      <div className="ff"><label className="fl">Date</label><input type="date" className="fi" value={txF.date} onChange={e => setTxF(f => ({ ...f, date: e.target.value }))} /></div>
                       <div className="ff"><label className="fl">Platform</label>
-                        <PlatSelect allPlatforms={allPlats} customPlatforms={cPlats} value={txF.plat} onChange={v=>setTxF(f=>({...f,plat:v}))} onAdd={addPlatform} onDelete={deletePlatform}/>
+                        <PlatSelect allPlatforms={allPlats} customPlatforms={cPlats} value={txF.plat} onChange={v => setTxF(f => ({ ...f, plat: v }))} onAdd={addPlatform} onDelete={deletePlatform} />
                       </div>
                       <div className="ff"><label className="fl">Amount (₹)</label>
-                        <input type="number" className="fi" placeholder={txF.plat!=='Cash'?'Enter amount (auto −)':'Enter amount'} value={txF.amt} onChange={e=>setTxF(f=>({...f,amt:e.target.value}))}/>
-                        {txF.plat!=='Cash'&&txF.amt&&<div className="amt-hint">Stored as −{Math.abs(parseFloat(txF.amt)||0).toLocaleString('en-IN')}</div>}
+                        <input type="number" className="fi" placeholder={txF.plat !== 'Cash' ? 'Enter amount (auto −)' : 'Enter amount'} value={txF.amt} onChange={e => setTxF(f => ({ ...f, amt: e.target.value }))} />
+                        {txF.plat !== 'Cash' && txF.amt && <div className="amt-hint">Stored as −{Math.abs(parseFloat(txF.amt) || 0).toLocaleString('en-IN')}</div>}
                       </div>
                       <div className="ff"><label className="fl">Investor</label>
-                        <InvSelect allInvestors={allInvs} customInvestors={cInvs} value={txF.inv} onChange={v=>setTxF(f=>({...f,inv:v}))} onAdd={addInvestor} onDelete={deleteInvestor}/>
+                        <InvSelect allInvestors={allInvs} customInvestors={cInvs} value={txF.inv} onChange={v => setTxF(f => ({ ...f, inv: v }))} onAdd={addInvestor} onDelete={deleteInvestor} />
                       </div>
-                      <div className="ff"><label className="fl">Comments</label><input type="text" className="fi" placeholder="Optional note" value={txF.cmt} onChange={e=>setTxF(f=>({...f,cmt:e.target.value}))}/></div>
-                      <div className="ff" style={{justifyContent:'flex-end'}}><label className="fl" style={{visibility:'hidden'}}>x</label><button className="submitbtn" onClick={submitTx}>+ Add Entry</button></div>
+                      <div className="ff"><label className="fl">Comments</label><input type="text" className="fi" placeholder="Optional note" value={txF.cmt} onChange={e => setTxF(f => ({ ...f, cmt: e.target.value }))} /></div>
+                      <div className="ff" style={{ justifyContent: 'flex-end' }}><label className="fl" style={{ visibility: 'hidden' }}>x</label><button className="submitbtn" onClick={submitTx}>+ Add Entry</button></div>
                     </div>
                   </div>
                 </div>
                 <div className="card">
                   <div className="ch"><span className="cht">Transaction History</span>
-                    {txBal.length>0&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:13,color:acc}}>Balance: {fmt(txBal[txBal.length-1].rb)}</span>}
+                    {txBal.length > 0 && <span style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 13, color: acc }}>Balance: {fmt(txBal[txBal.length - 1].rb)}</span>}
                   </div>
                   <div className="tw">
-                    {txBal.length===0?(<div className="empty"><div className="emicon">⊞</div><div className="emtxt">No transactions yet.</div></div>):(
+                    {txBal.length === 0 ? (<div className="empty"><div className="emicon">⊞</div><div className="emtxt">No transactions yet.</div></div>) : (
                       <table>
                         <thead><tr><th>Date</th><th>Platform</th><th>Amount</th><th>Investor</th><th>Running Balance</th><th>Comments</th><th></th></tr></thead>
-                        <tbody>{txBal.map(t=>(
+                        <tbody>{txBal.map(t => (
                           <tr key={t.id}>
                             <td className="dc">{t.date}</td>
-                            <td><span className={`tg ${t.plat==='Cash'?'tc':'tp'}`}>{t.plat}</span></td>
-                            <td className="nm" style={{color:t.amt>=0?acc:dng}}>{t.amt>=0?'+':''}{fmt(t.amt)}</td>
+                            <td><span className={`tg ${t.plat === 'Cash' ? 'tc' : 'tp'}`}>{t.plat}</span></td>
+                            <td className="nm" style={{ color: t.amt >= 0 ? acc : dng }}>{t.amt >= 0 ? '+' : ''}{fmt(t.amt)}</td>
                             <td><span className="tg ti2">{t.inv}</span></td>
-                            <td className={`nm ${t.rb>=0?'pos':'neg'}`}>{fmt(t.rb)}</td>
-                            <td style={{maxWidth:160,overflow:'hidden',textOverflow:'ellipsis'}}>{t.cmt||'—'}</td>
-                            <td><button className="delbtn" onClick={()=>saveTxs(txs.filter(x=>x.id!==t.id))}>✕</button></td>
+                            <td className={`nm ${t.rb >= 0 ? 'pos' : 'neg'}`}>{fmt(t.rb)}</td>
+                            <td style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.cmt || '—'}</td>
+                            <td><button className="delbtn" onClick={() => deleteTx(t.id)}>✕</button></td>
                           </tr>
                         ))}</tbody>
                       </table>
@@ -520,42 +555,42 @@ export default function App(){
               </div>
             )}
 
-            {view==='pnl'&&(
+            {view === 'pnl' && (
               <div>
                 <div className="card">
                   <div className="ch"><span className="cht">Add P&L Entry</span><span className="bdg">{pnls.length}</span></div>
                   <div className="cbody">
-                    <div className="fg" style={{gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))'}}>
-                      <div className="ff"><label className="fl">Date</label><input type="date" className="fi" value={pnlF.date} onChange={e=>setPnlF(f=>({...f,date:e.target.value}))}/></div>
+                    <div className="fg" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(145px,1fr))' }}>
+                      <div className="ff"><label className="fl">Date</label><input type="date" className="fi" value={pnlF.date} onChange={e => setPnlF(f => ({ ...f, date: e.target.value }))} /></div>
                       <div className="ff"><label className="fl">Platform</label>
-                        <PlatSelect allPlatforms={allPlats} customPlatforms={cPlats} value={pnlF.plat} onChange={v=>setPnlF(f=>({...f,plat:v}))} onAdd={addPlatform} onDelete={deletePlatform}/>
+                        <PlatSelect allPlatforms={allPlats} customPlatforms={cPlats} value={pnlF.plat} onChange={v => setPnlF(f => ({ ...f, plat: v }))} onAdd={addPlatform} onDelete={deletePlatform} />
                       </div>
-                      <div className="ff"><label className="fl">Instrument</label><input type="text" className="fi" placeholder="e.g. NIFTY, BTC" value={pnlF.inst} onChange={e=>setPnlF(f=>({...f,inst:e.target.value}))}/></div>
-                      <div className="ff"><label className="fl">Profit (₹)</label><input type="number" className="fi" placeholder="0" value={pnlF.profit} onChange={e=>setPnlF(f=>({...f,profit:e.target.value}))}/></div>
-                      <div className="ff"><label className="fl">Loss (₹)</label><input type="number" className="fi" placeholder="0" value={pnlF.loss} onChange={e=>setPnlF(f=>({...f,loss:e.target.value}))}/></div>
-                      <div className="ff"><label className="fl">Comment</label><input type="text" className="fi" placeholder="Optional" value={pnlF.cmt} onChange={e=>setPnlF(f=>({...f,cmt:e.target.value}))}/></div>
-                      <div className="ff" style={{justifyContent:'flex-end'}}><label className="fl" style={{visibility:'hidden'}}>x</label><button className="submitbtn" onClick={submitPnl}>+ Add Entry</button></div>
+                      <div className="ff"><label className="fl">Instrument</label><input type="text" className="fi" placeholder="e.g. NIFTY, BTC" value={pnlF.inst} onChange={e => setPnlF(f => ({ ...f, inst: e.target.value }))} /></div>
+                      <div className="ff"><label className="fl">Profit (₹)</label><input type="number" className="fi" placeholder="0" value={pnlF.profit} onChange={e => setPnlF(f => ({ ...f, profit: e.target.value }))} /></div>
+                      <div className="ff"><label className="fl">Loss (₹)</label><input type="number" className="fi" placeholder="0" value={pnlF.loss} onChange={e => setPnlF(f => ({ ...f, loss: e.target.value }))} /></div>
+                      <div className="ff"><label className="fl">Comment</label><input type="text" className="fi" placeholder="Optional" value={pnlF.cmt} onChange={e => setPnlF(f => ({ ...f, cmt: e.target.value }))} /></div>
+                      <div className="ff" style={{ justifyContent: 'flex-end' }}><label className="fl" style={{ visibility: 'hidden' }}>x</label><button className="submitbtn" onClick={submitPnl}>+ Add Entry</button></div>
                     </div>
                   </div>
                 </div>
                 <div className="card">
                   <div className="ch"><span className="cht">P&L History</span>
-                    {pnls.length>0&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:13,color:dash.net>=0?acc:dng}}>Net: {fmt(dash.net)}</span>}
+                    {pnls.length > 0 && <span style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 13, color: dash.net >= 0 ? acc : dng }}>Net: {fmt(dash.net)}</span>}
                   </div>
                   <div className="tw">
-                    {pnls.length===0?(<div className="empty"><div className="emicon">◈</div><div className="emtxt">No P&L entries yet.</div></div>):(
+                    {pnls.length === 0 ? (<div className="empty"><div className="emicon">◈</div><div className="emtxt">No P&L entries yet.</div></div>) : (
                       <table>
                         <thead><tr><th>Date</th><th>Platform</th><th>Instrument</th><th>Profit</th><th>Loss</th><th>Net</th><th>Comment</th><th></th></tr></thead>
-                        <tbody>{[...pnls].sort((a,z)=>new Date(z.date)-new Date(a.date)).map(r=>(
+                        <tbody>{[...pnls].sort((a, z) => new Date(z.date) - new Date(a.date)).map(r => (
                           <tr key={r.id}>
                             <td className="dc">{r.date}</td>
-                            <td><span className={`tg ${r.plat==='Cash'?'tc':'tp'}`}>{r.plat}</span></td>
-                            <td style={{fontWeight:500,color:'var(--txt)'}}>{r.inst}</td>
-                            <td className="nm pp">{r.profit>0?'+'+fmt(r.profit):'—'}</td>
-                            <td className="nm pl">{r.loss>0?'−'+fmt(r.loss):'—'}</td>
-                            <td className={`nm ${r.profit-r.loss>=0?'pos':'neg'}`}>{fmt(r.profit-r.loss)}</td>
-                            <td style={{color:'var(--txt3)'}}>{r.cmt||'—'}</td>
-                            <td><button className="delbtn" onClick={()=>savePnls(pnls.filter(x=>x.id!==r.id))}>✕</button></td>
+                            <td><span className={`tg ${r.plat === 'Cash' ? 'tc' : 'tp'}`}>{r.plat}</span></td>
+                            <td style={{ fontWeight: 500, color: 'var(--txt)' }}>{r.inst}</td>
+                            <td className="nm pp">{r.profit > 0 ? '+' + fmt(r.profit) : '—'}</td>
+                            <td className="nm pl">{r.loss > 0 ? '−' + fmt(r.loss) : '—'}</td>
+                            <td className={`nm ${r.profit - r.loss >= 0 ? 'pos' : 'neg'}`}>{fmt(r.profit - r.loss)}</td>
+                            <td style={{ color: 'var(--txt3)' }}>{r.cmt || '—'}</td>
+                            <td><button className="delbtn" onClick={() => deletePnl(r.id)}>✕</button></td>
                           </tr>
                         ))}</tbody>
                       </table>
@@ -565,127 +600,92 @@ export default function App(){
               </div>
             )}
 
-            {view==='xirr'&&(
+            {view === 'xirr' && (
               <div>
-                {/* Top row: XIRR card + Month box + Year box */}
-                <div style={{display:'grid',gridTemplateColumns:'1.4fr 1fr 1fr',gap:14,marginBottom:14}}>
-                  <div className="xcard" style={{display:'flex',flexDirection:'column',justifyContent:'space-between'}}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr', gap: 14, marginBottom: 14 }}>
+                  <div className="xcard" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                     <div className="xirr-lbl">XIRR — Annualised Return</div>
-                    {xirrVal!==null?(<>
-                      <div className="xirr-val" style={{color:xirrVal>=0?acc:dng,fontSize:52}}>{xirrVal>=0?'+':''}{(xirrVal*100).toFixed(2)}%</div>
-                      <div className="xirr-sub" style={{fontSize:12}}>
-                        Based on <b style={{color:'var(--txt2)'}}>{txs.filter(t=>t.plat==='Cash').length}</b> cash flow(s)<br/>
-                        AUM: <span style={{fontFamily:"'IBM Plex Mono',monospace",color:acc}}>{fmt(dash.aum)}</span> &nbsp;·&nbsp; Invested: <span style={{fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(dash.ti)}</span><br/>
-                        Net P&L: <span style={{fontFamily:"'IBM Plex Mono',monospace",color:dash.net>=0?acc:dng}}>{fmt(dash.net)}</span>
+                    {xirrVal !== null ? (<>
+                      <div className="xirr-val" style={{ color: xirrVal >= 0 ? acc : dng, fontSize: 52 }}>{xirrVal >= 0 ? '+' : ''}{(xirrVal * 100).toFixed(2)}%</div>
+                      <div className="xirr-sub" style={{ fontSize: 12 }}>
+                        Based on <b style={{ color: 'var(--txt2)' }}>{txs.filter(t => t.plat === 'Cash').length}</b> cash flow(s)<br />
+                        AUM: <span style={{ fontFamily: "'IBM Plex Mono',monospace", color: acc }}>{fmt(dash.aum)}</span> &nbsp;·&nbsp; Invested: <span style={{ fontFamily: "'IBM Plex Mono',monospace" }}>{fmt(dash.ti)}</span><br />
+                        Net P&L: <span style={{ fontFamily: "'IBM Plex Mono',monospace", color: dash.net >= 0 ? acc : dng }}>{fmt(dash.net)}</span>
                       </div>
-                    </>):(
-                      <div style={{paddingTop:6}}>
-                        <div className="xirr-val" style={{color:'var(--txt4)',fontSize:28}}>N/A</div>
-                        <div className="xirr-sub">Add <b>Cash</b> platform transactions in the Transaction page to enable XIRR computation.</div>
+                    </>) : (
+                      <div style={{ paddingTop: 6 }}>
+                        <div className="xirr-val" style={{ color: 'var(--txt4)', fontSize: 28 }}>N/A</div>
+                        <div className="xirr-sub">Add <b>Cash</b> platform transactions to enable XIRR.</div>
                       </div>
                     )}
                   </div>
-
                   <div className="projcard">
                     <div className="proj-lbl">Target Month</div>
-                    <div style={{flex:1,display:'flex',flexDirection:'column',justifyContent:'center',gap:10,marginTop:8}}>
-                      <select className="proj-inp" style={{fontSize:15,padding:'13px 10px'}} value={projMonth} onChange={e=>setProjMonth(Number(e.target.value))}>
-                        {MOS.map((m,i)=><option key={i+1} value={i+1}>{m}</option>)}
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10, marginTop: 8 }}>
+                      <select className="proj-inp" style={{ fontSize: 15, padding: '13px 10px' }} value={projMonth} onChange={e => setProjMonth(Number(e.target.value))}>
+                        {MOS.map((m, i) => <option key={i + 1} value={i + 1}>{m}</option>)}
                       </select>
-                      <div style={{textAlign:'center',fontSize:22,fontFamily:"'IBM Plex Mono',monospace",fontWeight:500,color:acc}}>{MOS[projMonth-1]}</div>
-                      <div style={{fontSize:10,color:'var(--txt4)',textAlign:'center',textTransform:'uppercase',letterSpacing:'.5px'}}>Selected month</div>
+                      <div style={{ textAlign: 'center', fontSize: 22, fontFamily: "'IBM Plex Mono',monospace", fontWeight: 500, color: acc }}>{MOS[projMonth - 1]}</div>
                     </div>
                   </div>
-
                   <div className="projcard">
                     <div className="proj-lbl">Target Year</div>
-                    <div style={{flex:1,display:'flex',flexDirection:'column',justifyContent:'center',gap:10,marginTop:8}}>
-                      <input type="number" className="proj-inp" style={{fontSize:15,padding:'13px 10px'}} value={projYear}
-                        min={now.getFullYear()} max={now.getFullYear()+50}
-                        onChange={e=>setProjYear(Number(e.target.value))}/>
-                      <div style={{textAlign:'center',fontSize:22,fontFamily:"'IBM Plex Mono',monospace",fontWeight:500,color:dark?'#F5C040':'#C4820A'}}>{projYear}</div>
-                      <div style={{fontSize:10,color:'var(--txt4)',textAlign:'center',textTransform:'uppercase',letterSpacing:'.5px'}}>Selected year</div>
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 10, marginTop: 8 }}>
+                      <input type="number" className="proj-inp" style={{ fontSize: 15, padding: '13px 10px' }} value={projYear} min={now.getFullYear()} max={now.getFullYear() + 50} onChange={e => setProjYear(Number(e.target.value))} />
+                      <div style={{ textAlign: 'center', fontSize: 22, fontFamily: "'IBM Plex Mono',monospace", fontWeight: 500, color: dark ? '#F5C040' : '#C4820A' }}>{projYear}</div>
                     </div>
                   </div>
                 </div>
-
-                {/* Projection summary banner */}
-                {projFinal&&xirrVal!==null&&(
-                  <div style={{background:'var(--accb)',border:'1px solid var(--accc)',borderRadius:11,padding:'16px 22px',marginBottom:14,display:'flex',alignItems:'center',gap:16,flexWrap:'wrap'}}>
-                    <div style={{fontSize:12,color:'var(--txt2)',flex:1,lineHeight:1.7}}>
-                      At <span style={{fontFamily:"'IBM Plex Mono',monospace",color:acc,fontSize:14}}>{(xirrVal*100).toFixed(2)}% XIRR</span>, your AUM of{' '}
-                      <span style={{fontFamily:"'IBM Plex Mono',monospace",color:acc}}>{fmt(dash.aum)}</span> compounds to
-                    </div>
-                    <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:30,fontWeight:500,color:acc,whiteSpace:'nowrap'}}>{fmt(projFinal)}</div>
-                    <div style={{fontSize:12,color:'var(--txt4)',whiteSpace:'nowrap'}}>by {MOS[projMonth-1]} {projYear}</div>
+                {projFinal && xirrVal !== null && (
+                  <div style={{ background: 'var(--accb)', border: '1px solid var(--accc)', borderRadius: 11, padding: '16px 22px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 12, color: 'var(--txt2)', flex: 1, lineHeight: 1.7 }}>At <span style={{ fontFamily: "'IBM Plex Mono',monospace", color: acc, fontSize: 14 }}>{(xirrVal * 100).toFixed(2)}% XIRR</span>, your AUM of <span style={{ fontFamily: "'IBM Plex Mono',monospace", color: acc }}>{fmt(dash.aum)}</span> compounds to</div>
+                    <div style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 30, fontWeight: 500, color: acc, whiteSpace: 'nowrap' }}>{fmt(projFinal)}</div>
+                    <div style={{ fontSize: 12, color: 'var(--txt4)', whiteSpace: 'nowrap' }}>by {MOS[projMonth - 1]} {projYear}</div>
                   </div>
                 )}
-
-                {/* Compounding Chart */}
-                {compoundData.length>1?(
-                  <div className="card" style={{marginBottom:14}}>
-                    <div className="ch">
-                      <span className="cht">Compounding Growth Curve — {MOS[projMonth-1]} {projYear}</span>
-                      {projFinal&&<span style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:13,color:b2}}>{fmt(dash.aum)} → {fmt(projFinal)}</span>}
-                    </div>
-                    <div className="cbody" style={{height:300}}>
+                {compoundData.length > 1 ? (
+                  <div className="card" style={{ marginBottom: 14 }}>
+                    <div className="ch"><span className="cht">Compounding Growth Curve — {MOS[projMonth - 1]} {projYear}</span>{projFinal && <span style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 13, color: b2 }}>{fmt(dash.aum)} → {fmt(projFinal)}</span>}</div>
+                    <div className="cbody" style={{ height: 300 }}>
                       <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={compoundData} margin={{top:8,right:10,bottom:0,left:0}}>
-                          <defs>
-                            <linearGradient id="gcx" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor={b2} stopOpacity={0.22}/>
-                              <stop offset="95%" stopColor={b2} stopOpacity={0}/>
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" stroke={gridC}/>
-                          <XAxis dataKey="label" tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false} interval="preserveStartEnd"/>
-                          <YAxis tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false} tickFormatter={v=>'₹'+v.toLocaleString('en-IN')} width={80}/>
-                          <Tooltip content={TT}/>
-                          <Area type="monotone" dataKey="value" stroke={b2} strokeWidth={2.5} fill="url(#gcx)" name="Portfolio Value" dot={false}/>
+                        <AreaChart data={compoundData} margin={{ top: 8, right: 10, bottom: 0, left: 0 }}>
+                          <defs><linearGradient id="gcx" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={b2} stopOpacity={0.22} /><stop offset="95%" stopColor={b2} stopOpacity={0} /></linearGradient></defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke={gridC} />
+                          <XAxis dataKey="label" tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
+                          <YAxis tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={v => '₹' + v.toLocaleString('en-IN')} width={80} />
+                          <Tooltip content={TT} />
+                          <Area type="monotone" dataKey="value" stroke={b2} strokeWidth={2.5} fill="url(#gcx)" name="Portfolio Value" dot={false} />
                         </AreaChart>
                       </ResponsiveContainer>
                     </div>
                     <div className="sumbar">
-                      {[
-                        {lbl:'Current AUM',val:fmt(dash.aum)},
-                        {lbl:'Projected Value',val:projFinal?fmt(projFinal):'—'},
-                        {lbl:'Expected Gain',val:projFinal?fmt(projFinal-dash.aum):'—'},
-                        {lbl:'XIRR',val:xirrVal!==null?`${(xirrVal*100).toFixed(2)}%`:'N/A'},
-                      ].map((item,i)=>(
-                        <div key={i} className="sumitem">
-                          <div className="sumlbl">{item.lbl}</div>
-                          <div className="sumval" style={{color:i===2?(projFinal-dash.aum>=0?acc:dng):i===3?acc:'var(--txt)'}}>{item.val}</div>
-                        </div>
+                      {[{ lbl: 'Current AUM', val: fmt(dash.aum) }, { lbl: 'Projected Value', val: projFinal ? fmt(projFinal) : '—' }, { lbl: 'Expected Gain', val: projFinal ? fmt(projFinal - dash.aum) : '—' }, { lbl: 'XIRR', val: xirrVal !== null ? `${(xirrVal * 100).toFixed(2)}%` : 'N/A' }].map((item, i) => (
+                        <div key={i} className="sumitem"><div className="sumlbl">{item.lbl}</div><div className="sumval" style={{ color: i === 2 ? (projFinal - dash.aum >= 0 ? acc : dng) : i === 3 ? acc : 'var(--txt)' }}>{item.val}</div></div>
                       ))}
                     </div>
                   </div>
-                ):(
-                  <div className="card" style={{marginBottom:14}}>
+                ) : (
+                  <div className="card" style={{ marginBottom: 14 }}>
                     <div className="ch"><span className="cht">Compounding Growth Curve</span></div>
-                    <div className="empty"><div className="emicon">◎</div><div className="emtxt">{!xirrVal?'Add Cash transactions to compute XIRR & see projection':'Select a future date to visualize growth'}</div></div>
+                    <div className="empty"><div className="emicon">◎</div><div className="emtxt">{!xirrVal ? 'Add Cash transactions to compute XIRR & see projection' : 'Select a future date to visualize growth'}</div></div>
                   </div>
                 )}
-
-                {/* Cash Flows Table */}
                 <div className="card">
-                  <div className="ch">
-                    <span className="cht">Cash Flows used in XIRR</span>
-                    <span className="bdg">{txs.filter(t=>t.plat==='Cash').length}</span>
-                  </div>
+                  <div className="ch"><span className="cht">Cash Flows used in XIRR</span><span className="bdg">{txs.filter(t => t.plat === 'Cash').length}</span></div>
                   <div className="tw">
-                    {txs.filter(t=>t.plat==='Cash').length===0?(
-                      <div className="empty"><div className="emicon">◎</div><div className="emtxt">No Cash transactions yet — add them in the Transaction page.</div></div>
-                    ):(
+                    {txs.filter(t => t.plat === 'Cash').length === 0 ? (
+                      <div className="empty"><div className="emicon">◎</div><div className="emtxt">No Cash transactions yet.</div></div>
+                    ) : (
                       <table>
                         <thead><tr><th>#</th><th>Date</th><th>Amount</th><th>Investor</th><th>Comment</th></tr></thead>
                         <tbody>
-                          {[...txs].filter(t=>t.plat==='Cash').sort((a,z)=>new Date(a.date)-new Date(z.date)).map((t,i)=>(
+                          {[...txs].filter(t => t.plat === 'Cash').sort((a, z) => new Date(a.date) - new Date(z.date)).map((t, i) => (
                             <tr key={t.id}>
-                              <td style={{color:'var(--txt4)',fontSize:11,fontFamily:"'IBM Plex Mono',monospace"}}>{i+1}</td>
+                              <td style={{ color: 'var(--txt4)', fontSize: 11, fontFamily: "'IBM Plex Mono',monospace" }}>{i + 1}</td>
                               <td className="dc">{t.date}</td>
-                              <td className="nm" style={{color:t.amt>=0?acc:dng}}>{t.amt>=0?'+':''}{fmt(t.amt)}</td>
+                              <td className="nm" style={{ color: t.amt >= 0 ? acc : dng }}>{t.amt >= 0 ? '+' : ''}{fmt(t.amt)}</td>
                               <td><span className="tg ti2">{t.inv}</span></td>
-                              <td style={{color:'var(--txt3)'}}>{t.cmt||'—'}</td>
+                              <td style={{ color: 'var(--txt3)' }}>{t.cmt || '—'}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -696,159 +696,86 @@ export default function App(){
               </div>
             )}
 
-            {view==='dash'&&(
+            {view === 'dash' && (
               <div>
                 <div className="sg">
                   {[
-                    {lbl:'AUM',val:fmt(dash.aum),sub:'Total portfolio value',cl:'g',vc:acc},
-                    {lbl:'Cash Balance',val:fmt(dash.cb),sub:'Running cash balance',cl:'b',vc:b2},
-                    {lbl:'Total Invested',val:fmt(dash.ti),sub:'Non-cash deployments',cl:'a',vc:dark?'#F5C040':'#C4820A'},
-                    {lbl:'Gross Profit',val:fmt(dash.tp),sub:'From P&L entries',cl:'g',vc:acc},
-                    {lbl:'Gross Loss',val:fmt(dash.tl),sub:'From P&L entries',cl:'r',vc:dng},
-                    {lbl:'Net P&L',val:fmt(dash.net),sub:`${dash.pct>=0?'+':''}${dash.pct.toFixed(2)}% return`,cl:dash.net>=0?'g':'r',vc:dash.net>=0?acc:dng},
-                  ].map((s,i)=>(
+                    { lbl: 'AUM', val: fmt(dash.aum), sub: 'Total portfolio value', cl: 'g', vc: acc },
+                    { lbl: 'Cash Balance', val: fmt(dash.cb), sub: 'Running cash balance', cl: 'b', vc: b2 },
+                    { lbl: 'Total Invested', val: fmt(dash.ti), sub: 'Non-cash deployments', cl: 'a', vc: dark ? '#F5C040' : '#C4820A' },
+                    { lbl: 'Gross Profit', val: fmt(dash.tp), sub: 'From P&L entries', cl: 'g', vc: acc },
+                    { lbl: 'Gross Loss', val: fmt(dash.tl), sub: 'From P&L entries', cl: 'r', vc: dng },
+                    { lbl: 'Net P&L', val: fmt(dash.net), sub: `${dash.pct >= 0 ? '+' : ''}${dash.pct.toFixed(2)}% return`, cl: dash.net >= 0 ? 'g' : 'r', vc: dash.net >= 0 ? acc : dng },
+                  ].map((s, i) => (
                     <div key={i} className={`sc ${s.cl}`}>
                       <div className="sl">{s.lbl}</div>
-                      <div className="sv" style={{color:s.vc}}>{s.val}</div>
+                      <div className="sv" style={{ color: s.vc }}>{s.val}</div>
                       <div className="ss">{s.sub}</div>
                     </div>
                   ))}
                 </div>
-
-                <div className="xrow">
-                  <div className="xcard">
-                    <div className="xirr-lbl">XIRR — Annualised Return</div>
-                    {xirrVal!==null?(<>
-                      <div className="xirr-val" style={{color:xirrVal>=0?acc:dng}}>{xirrVal>=0?'+':''}{(xirrVal*100).toFixed(2)}%</div>
-                      <div className="xirr-sub">
-                        Based on {txs.filter(t=>t.plat==='Cash').length} cash flow(s)<br/>
-                        vs portfolio value of {fmt(dash.aum)}
-                      </div>
-                    </>):(
-                      <div style={{paddingTop:6}}>
-                        <div className="xirr-val" style={{color:'var(--txt4)',fontSize:28}}>N/A</div>
-                        <div className="xirr-sub">Add Cash transactions to enable XIRR calculation</div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="projcard">
-                    <div className="proj-lbl">Compounding Projection</div>
-                    <div className="proj-inps">
-                      <div className="proj-field">
-                        <span className="fl">Month</span>
-                        <select className="proj-inp" value={projMonth} onChange={e=>setProjMonth(Number(e.target.value))}>
-                          {MOS.map((m,i)=><option key={i+1} value={i+1}>{m}</option>)}
-                        </select>
-                      </div>
-                      <div className="proj-field">
-                        <span className="fl">Year</span>
-                        <input type="number" className="proj-inp" value={projYear}
-                          min={now.getFullYear()} max={now.getFullYear()+50}
-                          onChange={e=>setProjYear(Number(e.target.value))}/>
-                      </div>
-                    </div>
-                    {projFinal&&xirrVal!==null?(
-                      <div className="proj-result">
-                        At <b>{(xirrVal*100).toFixed(2)}% XIRR</b>, your <b>{fmt(dash.aum)}</b> grows to<br/>
-                        <b className="big" style={{color:acc}}>{fmt(projFinal)}</b> by {MOS[projMonth-1]} {projYear}
-                      </div>
-                    ):(
-                      <div className="proj-result" style={{color:'var(--txt4)'}}>
-                        {!xirrVal?'XIRR not yet available':'Select a future month and year'}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {compoundData.length>1&&(
-                  <div className="card cfw" style={{marginBottom:14}}>
-                    <div className="ch"><span className="cht">Portfolio Compounding — {MOS[projMonth-1]} {projYear}</span></div>
-                    <div className="cbody" style={{height:220}}>
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={compoundData} margin={{top:4,right:6,bottom:0,left:0}}>
-                          <defs>
-                            <linearGradient id="gc" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor={b2} stopOpacity={0.18}/>
-                              <stop offset="95%" stopColor={b2} stopOpacity={0}/>
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" stroke={gridC}/>
-                          <XAxis dataKey="label" tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false} interval="preserveStartEnd"/>
-                          <YAxis tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false} tickFormatter={v=>'₹'+v.toLocaleString('en-IN')} width={72}/>
-                          <Tooltip content={TT}/>
-                          <Area type="monotone" dataKey="value" stroke={b2} strokeWidth={2} fill="url(#gc)" name="Portfolio Value" dot={false}/>
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                )}
-
                 <div className="cgrid">
-                  <div className="card" style={{marginBottom:0}}>
+                  <div className="card" style={{ marginBottom: 0 }}>
                     <div className="ch"><span className="cht">Cash Balance Timeline</span></div>
-                    <div className="cbody" style={{height:200}}>
-                      {balData.length===0?(<div className="empty" style={{padding:32}}><div className="emtxt">Add transactions first</div></div>):(
+                    <div className="cbody" style={{ height: 200 }}>
+                      {balData.length === 0 ? (<div className="empty" style={{ padding: 32 }}><div className="emtxt">Add transactions first</div></div>) : (
                         <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={balData} margin={{top:4,right:6,bottom:0,left:0}}>
-                            <defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={acc} stopOpacity={0.15}/><stop offset="95%" stopColor={acc} stopOpacity={0}/></linearGradient></defs>
-                            <CartesianGrid strokeDasharray="3 3" stroke={gridC}/>
-                            <XAxis dataKey="d" tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false}/>
-                            <YAxis tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false} tickFormatter={v=>'₹'+v.toLocaleString('en-IN')} width={62}/>
-                            <Tooltip content={TT}/>
-                            <Area type="monotone" dataKey="v" stroke={acc} strokeWidth={2} fill="url(#g1)" name="Balance" dot={false}/>
+                          <AreaChart data={balData} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+                            <defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={acc} stopOpacity={0.15} /><stop offset="95%" stopColor={acc} stopOpacity={0} /></linearGradient></defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke={gridC} />
+                            <XAxis dataKey="d" tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <YAxis tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={v => '₹' + v.toLocaleString('en-IN')} width={62} />
+                            <Tooltip content={TT} />
+                            <Area type="monotone" dataKey="v" stroke={acc} strokeWidth={2} fill="url(#g1)" name="Balance" dot={false} />
                           </AreaChart>
                         </ResponsiveContainer>
                       )}
                     </div>
                   </div>
-
-                  <div className="card" style={{marginBottom:0}}>
+                  <div className="card" style={{ marginBottom: 0 }}>
                     <div className="ch"><span className="cht">Cumulative P&L</span></div>
-                    <div className="cbody" style={{height:200}}>
-                      {pnlData.length===0?(<div className="empty" style={{padding:32}}><div className="emtxt">Add P&L entries first</div></div>):(
+                    <div className="cbody" style={{ height: 200 }}>
+                      {pnlData.length === 0 ? (<div className="empty" style={{ padding: 32 }}><div className="emtxt">Add P&L entries first</div></div>) : (
                         <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={pnlData} margin={{top:4,right:6,bottom:0,left:0}}>
-                            <defs><linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={b2} stopOpacity={0.15}/><stop offset="95%" stopColor={b2} stopOpacity={0}/></linearGradient></defs>
-                            <CartesianGrid strokeDasharray="3 3" stroke={gridC}/>
-                            <XAxis dataKey="d" tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false}/>
-                            <YAxis tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false} tickFormatter={v=>'₹'+v.toLocaleString('en-IN')} width={62}/>
-                            <Tooltip content={TT}/>
-                            <Area type="monotone" dataKey="v" stroke={b2} strokeWidth={2} fill="url(#g2)" name="Net P&L" dot={false}/>
+                          <AreaChart data={pnlData} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+                            <defs><linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor={b2} stopOpacity={0.15} /><stop offset="95%" stopColor={b2} stopOpacity={0} /></linearGradient></defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke={gridC} />
+                            <XAxis dataKey="d" tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <YAxis tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={v => '₹' + v.toLocaleString('en-IN')} width={62} />
+                            <Tooltip content={TT} />
+                            <Area type="monotone" dataKey="v" stroke={b2} strokeWidth={2} fill="url(#g2)" name="Net P&L" dot={false} />
                           </AreaChart>
                         </ResponsiveContainer>
                       )}
                     </div>
                   </div>
-
-                  {platData.length>0&&(
-                    <div className="card cfw" style={{marginBottom:0}}>
+                  {platData.length > 0 && (
+                    <div className="card cfw" style={{ marginBottom: 0 }}>
                       <div className="ch"><span className="cht">Platform P&L Breakdown</span></div>
-                      <div className="cbody" style={{height:200}}>
+                      <div className="cbody" style={{ height: 200 }}>
                         <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={platData} margin={{top:4,right:6,bottom:0,left:0}}>
-                            <CartesianGrid strokeDasharray="3 3" stroke={gridC}/>
-                            <XAxis dataKey="n" tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false}/>
-                            <YAxis tick={{fill:tickC,fontSize:10}} axisLine={false} tickLine={false} tickFormatter={v=>'₹'+v.toLocaleString('en-IN')} width={62}/>
-                            <Tooltip content={TT}/>
-                            <Legend wrapperStyle={{fontSize:11,color:tickC}}/>
-                            <Bar dataKey="p" fill={acc} radius={[4,4,0,0]} name="Profit"/>
-                            <Bar dataKey="l" fill={dng} radius={[4,4,0,0]} name="Loss"/>
+                          <BarChart data={platData} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke={gridC} />
+                            <XAxis dataKey="n" tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <YAxis tick={{ fill: tickC, fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={v => '₹' + v.toLocaleString('en-IN')} width={62} />
+                            <Tooltip content={TT} />
+                            <Legend wrapperStyle={{ fontSize: 11, color: tickC }} />
+                            <Bar dataKey="p" fill={acc} radius={[4, 4, 0, 0]} name="Profit" />
+                            <Bar dataKey="l" fill={dng} radius={[4, 4, 0, 0]} name="Loss" />
                           </BarChart>
                         </ResponsiveContainer>
                       </div>
                     </div>
                   )}
                 </div>
-
-                <div className="card" style={{marginTop:14}}>
+                <div className="card" style={{ marginTop: 14 }}>
                   <div className="sumbar">
                     {[
-                      {lbl:'Total Transactions',val:txs.length},
-                      {lbl:'P&L Entries',val:pnls.length},
-                      {lbl:'Platforms Tracked',val:new Set([...txs.map(t=>t.plat),...pnls.map(r=>r.plat)]).size},
-                      {lbl:'Investors',val:new Set(txs.map(t=>t.inv)).size},
-                    ].map((item,i)=>(
+                      { lbl: 'Total Transactions', val: txs.length },
+                      { lbl: 'P&L Entries', val: pnls.length },
+                      { lbl: 'Platforms Tracked', val: new Set([...txs.map(t => t.plat), ...pnls.map(r => r.plat)]).size },
+                      { lbl: 'Investors', val: new Set(txs.map(t => t.inv)).size },
+                    ].map((item, i) => (
                       <div key={i} className="sumitem">
                         <div className="sumlbl">{item.lbl}</div>
                         <div className="sumval">{item.val}</div>
@@ -858,7 +785,6 @@ export default function App(){
                 </div>
               </div>
             )}
-
           </div>
         </main>
       </div>
